@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { DAY, type DaySleep } from "../engine";
 import { DAY_NAMES, clock, type WeekRow, isDone } from "./weekRows";
 import {
   adjustDraft,
   canDrag,
   dropTarget,
+  EDGE_ZONE_PX,
+  edgeZone,
   layoutDay,
   visibleHours,
   type Draft,
@@ -36,6 +38,14 @@ interface Props {
   onHoldSlot: (day: number, minuteOfDay: number) => void;
   /** A block was dragged to another day and/or time. */
   onDropRow: (row: WeekRow, day: number, minuteOfDay: number) => void;
+  /**
+   * A block was dropped on the strip at the right (1, next week) or left (-1,
+   * previous week) edge: move it to that week, same day and time. Leave out
+   * to have no strips (the Day view).
+   */
+  onDropToWeek?: (row: WeekRow, direction: 1 | -1, day: number, minuteOfDay: number) => void;
+  /** Whether the previous-week strip shows (not when that week is already over). */
+  canDropBack?: boolean;
   /** The event being added (shown dashed, with handles), while the add form is open. */
   draft?: { days: number[]; start: number; end: number; title: string; color?: string };
   /** The draft was resized or moved on the calendar. */
@@ -97,6 +107,11 @@ export function WeekGrid(props: Props) {
   // The day of the block being dragged. While set, the list stops scrolling
   // so the finger moves the block, and that column is drawn above the others.
   const [dragDay, setDragDay] = useState<number>();
+  // Which edge strip the dragged block is over: 1 = next week, -1 = previous, 0 = none.
+  const [edge, setEdge] = useState<-1 | 0 | 1>(0);
+  const { width: screenWidth } = useWindowDimensions();
+  const { onDropToWeek, canDropBack = false } = props;
+  const edgeFor = onDropToWeek ? (x: number) => edgeZone(x, screenWidth, canDropBack) : undefined;
 
   return (
     <View style={styles.wrap}>
@@ -183,6 +198,9 @@ export function WeekGrid(props: Props) {
                   columnWidth={columnWidth}
                   onPress={onPressRow}
                   onDrop={onDropRow}
+                  edgeFor={edgeFor}
+                  onEdge={setEdge}
+                  onDropToWeek={onDropToWeek}
                   onArm={setDragDay}
                   groups={groups}
                   badge={badges.get(b.row.id)}
@@ -228,6 +246,28 @@ export function WeekGrid(props: Props) {
         </View>
         {footer && <View style={styles.footer}>{footer}</View>}
       </ScrollView>
+      {/* While a block is held: drop it on an edge strip to move it to another week. */}
+      {onDropToWeek && dragDay !== undefined && (
+        <>
+          {canDropBack && <EdgeStrip side="left" active={edge === -1} />}
+          <EdgeStrip side="right" active={edge === 1} />
+        </>
+      )}
+    </View>
+  );
+}
+
+/** The "Next week" / "Previous week" strip at a screen edge, shown while a block is held. */
+function EdgeStrip({ side, active }: { side: "left" | "right"; active: boolean }) {
+  const next = side === "right";
+  return (
+    <View pointerEvents="none" style={[styles.edgeStrip, next ? { right: 0 } : { left: 0 }, active && styles.edgeStripActive]}>
+      <Ionicons
+        name={next ? "chevron-forward" : "chevron-back"}
+        size={18}
+        color={active ? colors.white : colors.accentStrong}
+      />
+      <Text style={[styles.edgeText, active && { color: colors.white }]}>{next ? "Next\nweek" : "Prev.\nweek"}</Text>
     </View>
   );
 }
@@ -250,6 +290,10 @@ function DraggableBlock(props: {
   columnWidth: number;
   onPress: (row: WeekRow) => void;
   onDrop: (row: WeekRow, day: number, minuteOfDay: number) => void;
+  /** Which edge strip a finger at screen x is over (undefined: no strips). */
+  edgeFor?: (x: number) => -1 | 0 | 1;
+  onEdge: (edge: -1 | 0 | 1) => void;
+  onDropToWeek?: (row: WeekRow, direction: 1 | -1, day: number, minuteOfDay: number) => void;
   /** The block's day while it is picked up, undefined when put down. */
   onArm: (day: number | undefined) => void;
   groups: Groups;
@@ -262,6 +306,7 @@ function DraggableBlock(props: {
   latest.current = props;
   const armed = useRef(false); // set by holding the block
   const active = useRef(false); // set once the finger starts dragging it
+  const edge = useRef<-1 | 0 | 1>(0); // over an edge strip right now
 
   const pan = useRef(
     PanResponder.create({
@@ -271,9 +316,23 @@ function DraggableBlock(props: {
       onPanResponderGrant: () => {
         active.current = true;
       },
-      onPanResponderMove: (_, g) => setOffset({ dx: g.dx, dy: g.dy }),
+      onPanResponderMove: (_, g) => {
+        setOffset({ dx: g.dx, dy: g.dy });
+        const p = latest.current;
+        const zone = p.edgeFor?.(g.moveX) ?? 0; // moveX: the finger's x on screen
+        if (zone !== edge.current) {
+          edge.current = zone;
+          p.onEdge(zone);
+        }
+      },
       onPanResponderRelease: (_, g) => {
         const p = latest.current;
+        if (edge.current !== 0 && p.onDropToWeek) {
+          // Dropped on an edge strip: same day and time, the other week.
+          p.onDropToWeek(p.block.row, edge.current, p.day, p.block.startMin);
+          finish();
+          return;
+        }
         const target = dropTarget(
           { day: p.column, startMin: p.block.startMin, endMin: p.block.endMin },
           g.dx,
@@ -293,6 +352,8 @@ function DraggableBlock(props: {
   function finish() {
     armed.current = false;
     active.current = false;
+    if (edge.current !== 0) latest.current.onEdge(0);
+    edge.current = 0;
     setOffset(undefined);
     latest.current.onArm(undefined);
   }
@@ -367,7 +428,11 @@ function DraggableBlock(props: {
       {target && (
         <View style={styles.dropLabel} pointerEvents="none">
           <Text style={styles.dropLabelText} numberOfLines={1}>
-            {DAY_NAMES[props.dayAt(target.day)]?.slice(0, 3)} {clock(target.minute)}
+            {edge.current === 1
+              ? "Next week"
+              : edge.current === -1
+                ? "Previous week"
+                : `${DAY_NAMES[props.dayAt(target.day)]?.slice(0, 3)} ${clock(target.minute)}`}
           </Text>
         </View>
       )}
@@ -525,6 +590,19 @@ const styles = StyleSheet.create({
   sleepLabel: { fontSize: 9, fontFamily: font.bold, color: colors.sleepLabel, textAlign: "center", fontVariant: ["tabular-nums"] },
   changed: { color: colors.accent },
   wrap: { flex: 1 },
+  edgeStrip: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    width: EDGE_ZONE_PX,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    backgroundColor: colors.accentSoft,
+    opacity: 0.92,
+  },
+  edgeStripActive: { backgroundColor: colors.accent, opacity: 1 },
+  edgeText: { fontSize: 10, lineHeight: 12, fontFamily: font.bold, color: colors.accentStrong, textAlign: "center" },
   headerRow: { flexDirection: "row", paddingHorizontal: 4, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.surfaceAlt },
   headerCell: { flex: 1, alignItems: "center", paddingVertical: 2, borderRadius: 8 },
   headerDay: { fontSize: 12, fontFamily: font.bold, color: colors.textMuted },

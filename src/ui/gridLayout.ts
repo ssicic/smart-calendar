@@ -88,6 +88,20 @@ export function dropTarget(
   return { day, minute: Math.min(latest, Math.max(0, snapped)) };
 }
 
+/** How wide the "Next week" / "Previous week" strips at the screen edges are, in px. */
+export const EDGE_ZONE_PX = 44;
+
+/**
+ * Whether a finger at `x` (from the screen's left edge) is over an edge strip
+ * while dragging: 1 = right edge (next week), -1 = left edge (previous week,
+ * only when `allowBack`), 0 = neither.
+ */
+export function edgeZone(x: number, screenWidth: number, allowBack: boolean, zone = EDGE_ZONE_PX): -1 | 0 | 1 {
+  if (x >= screenWidth - zone) return 1;
+  if (allowBack && x <= zone) return -1;
+  return 0;
+}
+
 /** The new event being added, drawn on the calendar while the add form is open. */
 export interface Draft {
   day: number;

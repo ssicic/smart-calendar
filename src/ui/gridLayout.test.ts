@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DAY } from "../engine";
-import { adjustDraft, canDrag, dropTarget, layoutDay, visibleHours } from "./gridLayout";
+import { adjustDraft, canDrag, dropTarget, edgeZone, layoutDay, visibleHours } from "./gridLayout";
 import type { WeekRow } from "./weekRows";
 
 const h = (x: number) => x * 60;
@@ -85,5 +85,17 @@ describe("visibleHours", () => {
     expect(adjustDraft(d, "start", 0, 500, 50, 0.8)).toEqual({ day: 6, start: 22 * 60 + 45, end: 23 * 60 });
     expect(adjustDraft(d, "end", 0, 500, 50, 0.8)).toEqual({ day: 6, start: 22 * 60, end: 23 * 60 + 45 });
     expect(adjustDraft(d, "move", 500, 500, 50, 0.8)).toEqual({ day: 6, start: 22 * 60 + 45, end: 23 * 60 + 45 });
+  });
+});
+
+describe("edgeZone", () => {
+  it("finds the right edge (next week) and the left edge (previous week)", () => {
+    expect(edgeZone(390, 400, true)).toBe(1);
+    expect(edgeZone(356, 400, true)).toBe(1); // exactly 44 px from the edge
+    expect(edgeZone(200, 400, true)).toBe(0);
+    expect(edgeZone(10, 400, true)).toBe(-1);
+  });
+  it("has no previous-week strip when going back isn't allowed", () => {
+    expect(edgeZone(10, 400, false)).toBe(0);
   });
 });

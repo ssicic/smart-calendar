@@ -1,6 +1,6 @@
 import { useSQLiteContext } from "expo-sqlite";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, PanResponder, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ItemActionsSheet } from "./ItemActionsSheet";
 import { moveProblem } from "./itemActions";
@@ -131,7 +131,7 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
   useEffect(() => {
     if (adding?.categoryId && !groups.has(adding.categoryId)) setAdding({ ...adding, categoryId: null });
   }, [adding, groups]);
-  const { height: screenHeight } = useWindowDimensions();
+  const { height: screenHeight, width: screenWidth } = useWindowDimensions();
   const [tapped, setTapped] = useState<WeekRow>();
   const [saveError, setSaveError] = useState<string>();
   const [view, setView] = useState<ViewMode>("calendar");
@@ -140,16 +140,34 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
   // Swiping sideways over the calendar goes to the next/previous week (or
   // month, year). It only takes over clearly sideways moves, so scrolling up
   // and down, dragging blocks and the new-event handles keep working.
+  // The page follows the finger (`slide` is how far it's pushed sideways). Let
+  // go far or fast enough and it slides off, the next week loads and slides in
+  // from the other side; otherwise it springs back.
   const stepRef = useRef<(n: number) => void>(() => {});
+  const slide = useRef(new Animated.Value(0)).current;
+  const widthRef = useRef(screenWidth);
+  widthRef.current = screenWidth;
   const swipe = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 24 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
+      onPanResponderMove: (_, g) => slide.setValue(g.dx),
       onPanResponderRelease: (_, g) => {
-        if (g.dx <= -60) stepRef.current(1); // finger moved left: next
-        else if (g.dx >= 60) stepRef.current(-1);
+        const w = widthRef.current;
+        const far = Math.abs(g.dx) >= Math.min(120, w / 4) || (Math.abs(g.dx) >= 40 && Math.abs(g.vx) > 0.5);
+        if (!far) return springBack();
+        const n = g.dx < 0 ? 1 : -1; // finger moved left: next
+        Animated.timing(slide, { toValue: -n * w, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
+          stepRef.current(n);
+          slide.setValue(n * w); // the new page starts just off the other side…
+          Animated.timing(slide, { toValue: 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+        });
       },
+      onPanResponderTerminate: () => springBack(),
     }),
   ).current;
+  function springBack() {
+    Animated.spring(slide, { toValue: 0, useNativeDriver: true, bounciness: 4 }).start();
+  }
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(timer); // cleanup: stop the timer when the screen goes away
@@ -300,6 +318,8 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
           `${Math.abs(weekOffset) <= 1 ? `${weekRange(weekStart)} · ` : ""}` +
           `${hours(plannedMin)}h planned · ${hours(doneMin)}h done · ${hours(capacity.freeMinutes)}h free`;
 
+  /** What one swipe moves by, for the hint behind the page. */
+  const unit = view === "day" ? "day" : view === "month" ? "month" : view === "year" ? "year" : "week";
   /** One week, month or year back or forward (swiping left or right). */
   const step = (n: number) => {
     if (view === "day") {
@@ -443,6 +463,10 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
       </View>
       {/* Swipe left or right anywhere here: next or previous week (month, year). */}
       <View style={styles.content} {...swipe.panHandlers}>
+        {/* Behind the page: says where letting go will take you. */}
+        <SwipeHint side="right" text={`Next ${unit} ›`} slide={slide} />
+        <SwipeHint side="left" text={`‹ Previous ${unit}`} slide={slide} />
+        <Animated.View style={[styles.page, { transform: [{ translateX: slide }] }]}>
         {view === "month" ? (
           <MonthView
             db={db}
@@ -543,6 +567,19 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
             badges={badges}
               // Dragging is a clear "put it here", so flexible sessions move even onto a busy time.
               onDropRow={async (row, day, minute) => setSaveError(await move(row, day, minute, true))}
+              // Calendar only: drop on the edge strip to move it to the next or previous
+              // week (same day and time), then show that week so you see where it went.
+              onDropToWeek={
+                view === "day"
+                  ? undefined
+                  : async (row, direction, day, minute) => {
+                      const target = addWeeks(weekStart, direction);
+                      const error = await move(row, day, minute, true, "week", target);
+                      setSaveError(error);
+                      if (!error) setWeekStart(target);
+                    }
+              }
+              canDropBack={addWeeks(weekStart, -1) >= thisWeek} // never into a week that's over
               today={today}
               footer={queueFooter}
             />
@@ -550,6 +587,7 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
         ) : (
           <WeekView days={days} weekStart={weekStart} groups={groups} badges={badges} onPressRow={setTapped} footer={queueFooter} weatherFor={weatherFor} />
         )}
+        </Animated.View>
       </View>
       {isWeekView && !adding && (
         <Pressable
@@ -797,7 +835,10 @@ const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg },
   header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colors.surfaceAlt },
   titleRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, rowGap: 8, marginTop: 10, minHeight: 32 },
-  content: { flex: 1 },
+  content: { flex: 1, overflow: "hidden" },
+  page: { flex: 1, backgroundColor: colors.bg },
+  swipeHint: { position: "absolute", top: 0, bottom: 0, width: 140, justifyContent: "center", paddingHorizontal: 16 },
+  swipeHintText: { fontSize: 14, fontFamily: font.bold, color: colors.accentStrong },
   reviewNudge: {
     alignSelf: "flex-start",
     marginTop: 6,
@@ -867,3 +908,21 @@ const styles = StyleSheet.create({
   },
   fabText: { color: colors.white, fontSize: 32, lineHeight: 34, fontFamily: font.regular },
 });
+
+/** "Next week ›" behind the page, fading in as the page is pushed aside. */
+function SwipeHint({ side, text, slide }: { side: "left" | "right"; text: string; slide: Animated.Value }) {
+  const right = side === "right";
+  const opacity = slide.interpolate({
+    inputRange: right ? [-90, -20] : [20, 90],
+    outputRange: right ? [1, 0] : [0, 1],
+    extrapolate: "clamp",
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.swipeHint, right ? { right: 0, alignItems: "flex-end" } : { left: 0 }, { opacity }]}
+    >
+      <Text style={styles.swipeHintText}>{text}</Text>
+    </Animated.View>
+  );
+}
