@@ -37,7 +37,7 @@ export interface PlanRequest {
 }
 
 export interface Proposal {
-  type: "move" | "skip" | "add";
+  type: "move" | "skip" | "add" | "shorten";
   session_id: string;
   title: string;
   from_start: number;
@@ -61,8 +61,12 @@ export interface PlanResult {
   tool_calls: number;
 }
 
-/** Sessions the agent may move: flexible ones not locked, done or queued. */
-const isMovable = (row: WeekRow) => row.kind === "suggested" || row.kind === "kept";
+/**
+ * Blocks the agent may move or shorten: flexible sessions not locked, done or
+ * queued, and routines not marked done. Fixed events never change.
+ */
+const isMovable = (row: WeekRow) =>
+  row.kind === "suggested" || row.kind === "kept" || (row.kind === "routine" && !row.done);
 
 export function buildPlanRequest(
   week: WeekInput,

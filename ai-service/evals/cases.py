@@ -27,6 +27,10 @@ def session(id: str, item: str, title: str, day: int, hh: float, minutes: int, m
     return Block(id=id, title=title, kind="flexible", start=at(day, hh), end=at(day, hh) + minutes, movable=movable, item_id=item)
 
 
+def routine(id: str, title: str, day: int, hh: float, minutes: int) -> Block:
+    return Block(id=id, title=title, kind="routine", start=at(day, hh), end=at(day, hh) + minutes, movable=True)
+
+
 GYM = Item(item_id="gym", title="Gym", duration_min=60, times_per_week=3, importance="high", time_of_day="any")
 SPANISH = Item(item_id="es", title="Spanish", duration_min=45, times_per_week=2, importance="medium", time_of_day="any")
 READ = Item(item_id="read", title="Read", duration_min=30, times_per_week=3, importance="low", time_of_day="evening")
@@ -90,6 +94,27 @@ def keeps_sessions(minimum: int) -> Check:
         return n >= minimum, f"{n} flexible sessions kept, want ≥ {minimum}"
 
     return check
+
+
+def routines_last(title: str, minutes: int) -> Check:
+    def check(week: Week, _proposals) -> tuple[bool, str]:
+        blocks = [b for b in week if b.title == title]
+        right = [b for b in blocks if b.end - b.start == minutes]
+        return len(right) == len(blocks), f"{title}: {len(right)}/{len(blocks)} at {minutes} min"
+
+    return check
+
+
+def block_at(block_id: str, day: int, hh: float) -> Check:
+    def check(week: Week, _proposals) -> tuple[bool, str]:
+        b = next((b for b in week if b.id == block_id), None)
+        ok = b is not None and b.start == at(day, hh)
+        return ok, f"{block_id} at {DAYS_SHORT[b.start // DAY]} {b.start % DAY // 60:02d}:{b.start % 60:02d}" if b else f"{block_id} gone"
+
+    return check
+
+
+DAYS_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
 @dataclass
@@ -170,5 +195,17 @@ def cases() -> list[Case]:
             "",
             snapshot(work_week() + [session("r1", "read", "Read", MON, 7, 30), session("r2", "read", "Read", WED, 20, 30)], [READ]),
             [item_in_part("read", 17, 24, "reading in the evening")],
+        ),
+        Case(
+            "shorten morning routines",
+            "Shorten my morning routines by half an hour",
+            snapshot(work_week() + [routine(f"m{d}", "Morning routine", d, 7, 60) for d in range(5)] + gym3, [GYM]),
+            [routines_last("Morning routine", 30), at_most_proposals(5)],
+        ),
+        Case(
+            "move a routine",
+            "Move my evening routine on Thursday to 21:30",
+            snapshot(work_week() + [routine(f"e{d}", "Evening routine", d, 21, 45) for d in range(7)], []),
+            [block_at("e3", THU, 21.5), at_most_proposals(1)],
         ),
     ]

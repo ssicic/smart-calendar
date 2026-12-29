@@ -92,3 +92,43 @@ def test_add_event_is_checked():
     assert plan.propose_add_event("X", ["Mon"], "09:00", "10:00", True, "x", "Nope").startswith("Proposed")
     assert plan.proposals[0].group is None
     assert plan.propose_add_event("X", ["Mon", "Wed"], "22:00", "24:00", True, "x").startswith("Proposed: add X, Mon, Wed 22:00–24:00")
+
+
+def routine_week(**kw) -> WeekSnapshot:
+    blocks = [
+        Block(id="work-mon", title="Work", kind="fixed", start=540, end=1020),
+        Block(id="morning", title="Morning routine", kind="routine", start=420, end=480, movable=True),
+        Block(id="gym1", title="Gym", kind="flexible", start=1080, end=1140, movable=True, item_id="gym"),
+        Block(id="gym2", title="Gym", kind="flexible", start=D + 1080, end=D + 1140, movable=True, item_id="gym"),
+    ]
+    return WeekSnapshot(week_start="2026-11-02", blocks=blocks, windows=[Window(start=420, end=1380)] * 7, **kw)
+
+
+def test_shorten_a_routine():
+    plan = WeekPlan(routine_week())
+    assert plan.propose_shorten("morning", 30, "Shorter morning") == "Proposed: Morning routine shortened to 30 min (Mon 07:00–07:30)."
+    p = plan.proposals[0]
+    assert (p.type, p.start, p.end, p.from_label, p.warning) == ("shorten", 420, 450, "Mon 07:00–08:00", None)
+    assert plan.blocks["morning"].end == 450  # later tool calls see the freed time
+
+
+def test_shorten_a_flexible_session_changes_the_whole_item():
+    plan = WeekPlan(routine_week())
+    assert "shortened to 45 min" in plan.propose_shorten("gym1", 45, "x")
+    assert plan.proposals[0].warning == "Changes Gym to 45 min from this week on (all 2 sessions)"
+    assert plan.blocks["gym2"].end == D + 1080 + 45
+
+
+def test_shorten_is_checked():
+    plan = WeekPlan(routine_week())
+    assert "at least 15 min" in plan.propose_shorten("morning", 10, "x")
+    assert "shorter than now (60 min)" in plan.propose_shorten("morning", 60, "x")
+    assert "fixed events never change" in plan.propose_shorten("work-mon", 30, "x")
+    assert "in the past" in WeekPlan(routine_week(now=600)).propose_shorten("morning", 30, "x")
+    assert plan.proposals == []
+
+
+def test_routines_move_but_never_skip():
+    plan = WeekPlan(routine_week())
+    assert plan.propose_move("morning", "Tue", "07:30", "x") == "Proposed: Morning routine to Tue 07:30–08:30."
+    assert "only flexible sessions can be skipped" in plan.propose_skip("morning", "x")

@@ -209,6 +209,8 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
     if (!row) return "That session has changed since. Ask again for fresh ideas.";
     if (p.type === "skip") return act(row, "queue");
     if (p.start === null) return "This proposal has no new time.";
+    // Same as "Change length": a routine this week only, a flexible item from this week on.
+    if (p.type === "shorten") return p.end === null ? "This proposal has no new length." : resize(row, p.end - p.start);
     return move(row, Math.floor(p.start / (24 * 60)), p.start % (24 * 60));
   };
   // Progress on each routine block ("2/5", or ✓ when every step is ticked).

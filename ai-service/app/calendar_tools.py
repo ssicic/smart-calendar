@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 DAY = 1440
 MAX_PROPOSALS = 5  # small changes, not a new week
+MIN_LENGTH = 15  # shortest a session or routine can become, in minutes
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 PARTS = {"morning": (300, 720), "afternoon": (720, 1020), "evening": (1020, 1440)}
 
@@ -27,7 +28,8 @@ class Block(BaseModel):
     kind: Literal["fixed", "routine", "flexible"]
     start: int  # week-minute
     end: int
-    # Only flexible sessions that aren't locked or done can be moved or skipped.
+    # Flexible sessions that aren't locked or done, and routines that aren't
+    # done, can be moved and shortened; only flexible sessions can be skipped.
     movable: bool = False
     item_id: Optional[str] = None
 
@@ -59,13 +61,13 @@ class WeekSnapshot(BaseModel):
 
 
 class Proposal(BaseModel):
-    type: Literal["move", "skip", "add"]
+    type: Literal["move", "skip", "add", "shorten"]
     session_id: str = ""  # move and skip
     title: str
     from_start: int = 0  # where it was (week-minute), to find it again if ids change
     from_label: str = ""  # "Fri 18:00–19:00"
     to_label: Optional[str] = None  # moves: "Sat 10:00–11:00"; adds: "Mon–Fri 09:00–13:00"
-    start: Optional[int] = None  # new week-minutes, moves only
+    start: Optional[int] = None  # new week-minutes, moves and shortens
     end: Optional[int] = None
     reason: str
     # Adds only: a fixed event on these days (0 = Mon) at these minutes of the day.
@@ -155,7 +157,10 @@ class WeekPlan:
         if b is None or b.id in self.skipped:
             return f"No session with id {session_id}. Call get_week to see the ids."
         if not b.movable:
-            return f"{b.title} ({span(b.start, b.end)}) can't be changed: only flexible sessions that aren't locked or done can."
+            return (
+                f"{b.title} ({span(b.start, b.end)}) can't be changed: fixed events never change, "
+                "and locked or done sessions stay as they are."
+            )
         if b.start < self.snap.now:
             return f"{b.title} ({span(b.start, b.end)}) is in the past and can't be changed."
         return b
@@ -260,12 +265,51 @@ class WeekPlan:
         b.start, b.end = start, end
         return f"Proposed: {b.title} to {span(start, end)}."
 
+    def propose_shorten(self, session_id: str, minutes: int, reason: str) -> str:
+        """Make a routine or flexible session `minutes` long, same start time."""
+        if full := self._full():
+            return full
+        b = self._session(session_id)
+        if isinstance(b, str):
+            return "Not proposed: " + b
+        length = b.end - b.start
+        if not MIN_LENGTH <= minutes < length:
+            return f"Not proposed: the new length must be at least {MIN_LENGTH} min and shorter than now ({length} min)."
+        end = b.start + minutes
+        warning = None
+        if b.kind == "flexible":
+            # The app keeps one length per flexible item, so this changes every session of it.
+            same = sum(1 for o in self._active() if o.item_id and o.item_id == b.item_id)
+            warning = f"Changes {b.title} to {minutes} min from this week on" + (f" (all {same} sessions)" if same > 1 else "")
+        self.proposals.append(
+            Proposal(
+                type="shorten",
+                session_id=b.id,
+                title=b.title,
+                from_start=b.start,
+                from_label=span(b.start, b.end),
+                to_label=span(b.start, end),
+                start=b.start,
+                end=end,
+                reason=reason.strip()[:200],
+                warning=warning,
+            )
+        )
+        b.end = end
+        if b.kind == "flexible":
+            for o in self._active():
+                if o.item_id == b.item_id and o.id != b.id:
+                    o.end = o.start + min(minutes, o.end - o.start)
+        return f"Proposed: {b.title} shortened to {minutes} min ({span(b.start, end)})."
+
     def propose_skip(self, session_id: str, reason: str) -> str:
         if full := self._full():
             return full
         b = self._session(session_id)
         if isinstance(b, str):
             return "Not proposed: " + b
+        if b.kind != "flexible":
+            return f"Not proposed: only flexible sessions can be skipped; {b.title} is a {b.kind}. Move or shorten it instead."
         self.proposals.append(
             Proposal(
                 type="skip",

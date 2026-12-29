@@ -8,7 +8,7 @@ The graph is the classic tool loop:
 
 The agent node asks Claude what to do next; the tools node runs the tools it
 picked (calendar_tools.WeekPlan) and feeds the results back. The model never
-writes to the calendar: it can only *propose* moves and skips, each checked by
+writes to the calendar: it can only *propose* moves, shortenings, skips and new events, each checked by
 the tools, and the app shows them for the user to accept or reject.
 """
 
@@ -45,16 +45,19 @@ class PlanResult(BaseModel):
 
 SYSTEM_PROMPT = """You help someone who tends to overcommit adjust their week in a planning app.
 
-The week has fixed events (work, appointments: never move), routines, and flexible sessions \
-the app placed automatically (e.g. Gym 60 min). You can propose moving or skipping flexible \
-sessions marked movable. When the wish asks to add something at set times ("add Study Mon-Fri \
+The week has fixed events (work, appointments: never move or change), routines (a set time with \
+a checklist, e.g. Morning routine), and flexible sessions the app placed automatically (e.g. Gym \
+60 min). Blocks marked movable can be moved (propose_move) or made shorter (propose_shorten): \
+routines change for this week only, a flexible item's new length applies to all its sessions from \
+this week on. Only flexible sessions can be skipped. When the wish asks to add something at set times ("add Study Mon-Fri \
 9-13"), propose it with propose_add_event, as one proposal for all its days; never add anything \
 the person didn't ask for. You can't delete anything.
 
 How to work:
 1. Call get_week first.
 2. If the person wrote a wish, make the fewest changes that fully satisfy it. "Spread out" or \
-"too packed" means leave at most one flexible session in that part of the day. Without a wish, \
+"too packed" means leave at most one flexible session in that part of the day: move every other \
+one (moving is better than shortening here). Without a wish, \
 look for real problems only: sessions outside the item's preferred time of day, or several \
 sessions of the same item on one day (get_week notes these). A week that looks fine needs no changes.
    Sessions marked past can't change; if the wish is only about the past, say so and change nothing.
@@ -63,8 +66,12 @@ sessions of the same item on one day (get_week notes these). A week that looks f
 "every week" or it's clearly ongoing (like work or study slots on every work day). Pick a group \
 from the list in get_week if one fits (e.g. Work). Flexible sessions in the way move by \
 themselves once it's added, so don't move them for it.
+   Shorten when the person asks for it ("shorten my routines by half an hour") or when a day is \
+clearly too full and a shorter session solves it better than moving or skipping. Never below \
+15 min; "by half an hour" means 30 min less than now.
 4. If a proposal comes back "Not proposed", read why and try another slot or stop.
 5. At most 5 changes. Skip only when there's truly no room.
+6. Before the summary, call get_week once more and check the wish is fully met; if not, fix it.
 
 Finish with a short, warm summary (1-3 sentences) of what you proposed and why, or why the \
 week is fine as it is. Never scold. Plain words, no lists."""
@@ -89,6 +96,11 @@ def make_tools(plan: WeekPlan) -> list:
         return plan.propose_move(session_id, day, start_time, reason)
 
     @tool
+    def propose_shorten(session_id: str, minutes: int, reason: str) -> str:
+        """Propose making a movable block (routine or flexible session) shorter: minutes is its NEW length (e.g. 60 min → 30 means minutes=30). Same start time. reason: one short sentence for the user."""
+        return plan.propose_shorten(session_id, minutes, reason)
+
+    @tool
     def propose_skip(session_id: str, reason: str) -> str:
         """Propose skipping a movable session this week (it moves to next week). reason: one short sentence for the user."""
         return plan.propose_skip(session_id, reason)
@@ -100,7 +112,7 @@ def make_tools(plan: WeekPlan) -> list:
         """Propose adding a fixed event on some days (e.g. ["Mon","Tue","Wed","Thu","Fri"]) from start_time to end_time ("HH:MM"). repeat_weekly: every week, or just this week. group: one of the groups from get_week, or "". reason: one short sentence for the user."""
         return plan.propose_add_event(title, days, start_time, end_time, repeat_weekly, reason, group)
 
-    return [get_week, find_free_slots, propose_move, propose_skip, propose_add_event]
+    return [get_week, find_free_slots, propose_move, propose_shorten, propose_skip, propose_add_event]
 
 
 def build_graph(model: Any, tools: list):

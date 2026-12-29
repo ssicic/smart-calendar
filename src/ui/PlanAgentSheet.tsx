@@ -93,8 +93,9 @@ export function PlanAgentSheet({ visible, buildRequest, onAccept, onClose }: Pro
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <Text style={styles.note}>
-              The assistant looks at this week and proposes moving or skipping flexible sessions, or adds what you ask
-              for ("Add Study Mon-Fri 9-13"). Fixed events never move, and nothing changes until you accept.
+              The assistant looks at this week and proposes moving, shortening or skipping sessions and routines, or
+              adds what you ask for ("Shorten my routines by half an hour", "Add Study Mon-Fri 9-13"). Fixed events
+              never change, and nothing changes until you accept.
             </Text>
             <TextInput
               style={styles.input}
@@ -131,7 +132,13 @@ export function PlanAgentSheet({ visible, buildRequest, onAccept, onClose }: Pro
                   return (
                     <View key={i} style={[styles.card, done === "dismissed" && styles.cardOff]}>
                       <Text style={styles.cardTitle}>
-                        {p.type === "add" ? `Add ${p.title}` : p.type === "move" ? `Move ${p.title}` : `Skip ${p.title} this week`}
+                        {p.type === "add"
+                          ? `Add ${p.title}`
+                          : p.type === "move"
+                            ? `Move ${p.title}`
+                            : p.type === "shorten"
+                              ? `Shorten ${p.title}${p.start !== null && p.end !== null ? ` to ${p.end - p.start} min` : ""}`
+                              : `Skip ${p.title} this week`}
                       </Text>
                       <Text style={styles.when}>
                         {p.type === "add"

@@ -51,6 +51,19 @@ describe("planAgent", () => {
     expect(findSession(replanned, proposal("gym@1080", 1080))?.id).toBe("gym@1080b");
     expect(findSession(rows, proposal("p1", DAY + 1080))).toBeUndefined(); // locked: not movable
   });
+
+  it("lets routines move and shorten, unless done; fixed events never", () => {
+    const withRoutines: WeekRow[] = [
+      ...rows,
+      { id: "r1", title: "Morning routine", start: 420, end: 480, kind: "routine", routineId: "m" },
+      { id: "r2", title: "Morning routine", start: DAY + 420, end: DAY + 480, kind: "routine", routineId: "m", done: true },
+    ];
+    const movable = buildPlanRequest(week, withRoutines, "2026-11-02", "").week.blocks.filter((b) => b.movable);
+    expect(movable.map((b) => b.id)).toEqual(["gym@1080", "r1"]);
+    const shorten = { ...proposal("r1", 420), type: "shorten" as const, title: "Morning routine" };
+    expect(findSession(withRoutines, shorten)?.id).toBe("r1");
+    expect(findSession(withRoutines, { ...shorten, session_id: "w", title: "Work", from_start: 540 })).toBeUndefined();
+  });
 });
 
 describe("formFromAdd", () => {
