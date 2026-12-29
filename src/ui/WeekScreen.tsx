@@ -29,6 +29,9 @@ import { PlanSheet } from "./PlanSheet";
 import { HistorySheet } from "./HistorySheet";
 import { AskWeeksSheet } from "./AskWeeksSheet";
 import { GoalsSheet } from "./GoalsSheet";
+import { TrackedGoalsSheet } from "./TrackedGoalsSheet";
+import { coreLine, periodAt } from "./tracked";
+import { useTrackedGoals } from "./useTrackedGoals";
 import { JourneySheet } from "./JourneySheet";
 import { stepLabel } from "./journeys";
 import { WeekPanelSheet } from "./WeekPanelSheet";
@@ -103,7 +106,8 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
   const [planOpen, setPlanOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
-  const [goalsOpen, setGoalsOpen] = useState(false);
+  const [goalsOpen, setGoalsOpen] = useState(false); // year and month goals
+  const [trackedOpen, setTrackedOpen] = useState(false); // goals to keep up with
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [habitsOpen, setHabitsOpen] = useState(false);
@@ -184,11 +188,18 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
   const { forecast } = useWeather(db);
   const weatherFor = (d: number) => forecast[dayKey(weekStart, d)];
   const habits = useHabits(db, weekStart);
+  const tracked = useTrackedGoals(db, data.week, dateKey(now));
   const monthSummary = useMonthSummary(db, month, thisWeek, dateKey(now), groups, summaryOpen);
   const today =
     thisWeek === weekStart
       ? { day: (now.getDay() + 6) % 7, minute: now.getHours() * 60 + now.getMinutes() }
       : undefined;
+
+  const goalsLine = coreLine(
+    tracked.list.map((x) => x.goal),
+    (g) => tracked.list.find((x) => x.goal.id === g.id)!.days,
+    periodAt("week", 0, dateKey(now)),
+  );
 
   // Hooks must run on every render in the same order, so this comes before
   // the early return below. It copes with `week` being undefined.
@@ -417,7 +428,7 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
               </Pressable>
             )}
             {(view === "month" || view === "year") && (
-              <Pressable onPress={() => setGoalsOpen(true)} style={styles.todayButton} accessibilityRole="button">
+              <Pressable onPress={() => setTrackedOpen(true)} style={styles.todayButton} accessibilityRole="button">
                 <Text style={styles.todayButtonText}>Goals</Text>
               </Pressable>
             )}
@@ -523,6 +534,13 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
               />
             )}
             {view === "day" && (
+              <Pressable onPress={() => setTrackedOpen(true)} style={styles.goalsLine} accessibilityRole="button">
+                <Text style={styles.panelButtonText} numberOfLines={2}>
+                  {goalsLine ? `Goals this week: ${goalsLine} ›` : "Goals ›"}
+                </Text>
+              </Pressable>
+            )}
+            {view === "day" && (
               <DayTodos
                 key={`${weekStart}-${day}`} // a fresh card (closed list, empty field) per day
                 dayName={dayName}
@@ -607,7 +625,7 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
       {/* Sheets are modals that would cover the note: it waits until they close. */}
       <PointsNote
         note={
-          reviewOpen || agentOpen || rewardsOpen || journeysOpen || planOpen || historyOpen || goalsOpen ||
+          reviewOpen || agentOpen || rewardsOpen || journeysOpen || planOpen || historyOpen || goalsOpen || trackedOpen ||
           summaryOpen || backupOpen || habitsOpen || panelOpen || tapped
             ? undefined
             : points.note
@@ -733,7 +751,7 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
         onAddFromLater={addFromLater}
         onDeleteLater={removeLater}
         onClose={() => setPanelOpen(false)}
-        onOpenGoals={() => switchSheet(() => setPanelOpen(false), () => setGoalsOpen(true))}
+        onOpenGoals={() => switchSheet(() => setPanelOpen(false), () => setTrackedOpen(true))}
         journeys={journeys.map((v) => {
           const step = v.journey.steps[v.state.step]!;
           return { title: v.title, step: stepLabel(step), done: v.doneThisWeek, total: step.timesPerWeek };
@@ -760,6 +778,18 @@ export function WeekScreen({ onDataReplaced }: { onDataReplaced?: () => void } =
         onAcceptCheckin={acceptCheckin}
         onStop={endJourney}
         onClose={() => setJourneysOpen(false)}
+      />
+      <TrackedGoalsSheet
+        visible={trackedOpen}
+        todayKey={dateKey(now)}
+        list={tracked.list}
+        onAdd={tracked.add}
+        onChange={tracked.change}
+        onDelete={tracked.remove}
+        onToggle={tracked.toggle}
+        onReorder={tracked.reorder}
+        onOpenYearMonth={() => switchSheet(() => setTrackedOpen(false), () => setGoalsOpen(true))}
+        onClose={() => setTrackedOpen(false)}
       />
       <GoalsSheet
         visible={goalsOpen}
@@ -880,6 +910,7 @@ const styles = StyleSheet.create({
   primaryButton: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.accent },
   primaryButtonText: { fontSize: 13, fontFamily: font.bold, color: colors.white },
   todayButton: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: colors.borderStrong },
+  goalsLine: { paddingHorizontal: 16, paddingVertical: 6 },
   todayButtonText: { fontSize: 13, fontFamily: font.bold, color: colors.text },
   iconButton: { flexDirection: "row", alignItems: "center", gap: 4 },
   pointsButton: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 99, borderColor: colors.accentSoft, backgroundColor: colors.accentSoft },

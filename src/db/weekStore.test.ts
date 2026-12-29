@@ -113,7 +113,7 @@ describe("weekStore", () => {
 
   it("migrating twice is a no-op", async () => {
     await migrate(db);
-    expect(db.raw.prepare("PRAGMA user_version").get()).toEqual({ user_version: 26 });
+    expect(db.raw.prepare("PRAGMA user_version").get()).toEqual({ user_version: 27 });
   });
 
   it("round-trips and moves fixed events and routines", async () => {

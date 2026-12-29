@@ -184,7 +184,7 @@ export function WeekPanelSheet(props: Props) {
               <Text style={styles.section}>Goals</Text>
               {props.onOpenGoals && (
                 <Pressable onPress={props.onOpenGoals} hitSlop={8} accessibilityRole="button">
-                  <Text style={styles.goalsLink}>Year & month goals ›</Text>
+                  <Text style={styles.goalsLink}>Goals ›</Text>
                 </Pressable>
               )}
             </View>

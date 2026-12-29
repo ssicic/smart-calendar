@@ -20,6 +20,7 @@ import type {
 } from "../engine";
 
 import { doneByWeek, loadJourneys } from "./journeyStore";
+import { keepGoalDays } from "./trackedStore";
 
 type Param = string | number | null;
 
@@ -433,6 +434,28 @@ const MIGRATIONS: string[] = [
     vector TEXT NOT NULL
   );
   `,
+  // Version 27: goals to keep up with ("Workout, 2 days a week"). `priority`
+  // says how much they matter; an archived goal is out of the way but keeps
+  // its days. `tracked_logs` holds the days ticked by hand; days with a done
+  // calendar block whose title has `match_text` in it count too (worked out
+  // on load, not stored).
+  `
+  CREATE TABLE tracked_goals (
+    id              TEXT PRIMARY KEY,
+    title           TEXT NOT NULL,
+    priority        TEXT NOT NULL CHECK (priority IN ('core', 'focus', 'log')),
+    target_per_week INTEGER NOT NULL DEFAULT 1 CHECK (target_per_week BETWEEN 1 AND 7),
+    match_text      TEXT NOT NULL DEFAULT '', -- '' = nothing from the calendar
+    started_on      TEXT NOT NULL, -- "YYYY-MM-DD"
+    archived        INTEGER NOT NULL DEFAULT 0,
+    position        INTEGER NOT NULL
+  );
+  CREATE TABLE tracked_logs (
+    goal_id TEXT NOT NULL,
+    day     TEXT NOT NULL, -- "YYYY-MM-DD"
+    PRIMARY KEY (goal_id, day)
+  );
+  `,
 ];
 
 /** `upTo` (tests only): stop at that version, to test the next step on old data. */
@@ -773,6 +796,7 @@ export async function renameItem(db: Db, itemId: string, title: string): Promise
 /** Deletes the event from every week, with its one-week changes. */
 export async function deleteEvent(db: Db, id: string): Promise<void> {
   await db.withTransactionAsync(async () => {
+    await keepGoalDays(db, id);
     await db.runAsync("DELETE FROM event_exceptions WHERE event_id = ?", [id]);
     await db.runAsync("DELETE FROM routine_checks WHERE event_id = ?", [id]);
     await db.runAsync("DELETE FROM event_done WHERE event_id = ?", [id]);
@@ -971,6 +995,7 @@ export async function setCategory(
 /** Removes the item and everything that points at it, in one transaction. */
 export async function deleteItem(db: Db, itemId: string): Promise<void> {
   await db.withTransactionAsync(async () => {
+    await keepGoalDays(db, itemId);
     await db.runAsync("DELETE FROM placements WHERE item_id = ?", [itemId]);
     await db.runAsync("DELETE FROM queue WHERE item_id = ?", [itemId]);
     await db.runAsync("DELETE FROM journeys WHERE item_id = ?", [itemId]);
