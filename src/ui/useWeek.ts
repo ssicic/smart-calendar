@@ -46,6 +46,7 @@ import {
   stopAfterWeek,
   renameEvent,
   renameEventsNamed,
+  renameRoutineEvent,
   renameItem,
   loadCategories,
   loadChecks,
@@ -397,7 +398,10 @@ export function useWeek(db: Db, weekStart: string, earliestStart = 0) {
   /** New name for a row: an event (or, with `all`, every event with its name) or a flexible item. */
   const rename = (row: WeekRow, title: string, all = false) =>
     attempt(async () => {
-      if (isEventKind(row.kind)) {
+      if (row.kind === "routine") {
+        // A new name means its own checklist (or the saved routine with that name).
+        await renameRoutineEvent(db, row.id, title, all, () => `r${newId()}`);
+      } else if (isEventKind(row.kind)) {
         if (all) await renameEventsNamed(db, row.kind, row.title, title);
         else await renameEvent(db, row.id, title);
       } else if (row.itemId) await renameItem(db, row.itemId, title);

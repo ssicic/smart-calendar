@@ -713,6 +713,58 @@ export async function renameEventsNamed(db: Db, kind: "fixed" | "routine", oldTi
   await db.runAsync("UPDATE events SET title = ? WHERE kind = ? AND title = ?", [title, kind, oldTitle]);
 }
 
+/**
+ * Renames routine events and decides which checklist they follow from now on:
+ * - a saved routine already has the new name: they follow that one;
+ * - these are all the events of their routine: the routine itself is renamed;
+ * - otherwise: a new routine with a copy of the steps, so changing its steps
+ *   later changes only these events.
+ * `all`: every routine event with this event's title, or just this one.
+ */
+export async function renameRoutineEvent(
+  db: Db,
+  eventId: string,
+  title: string,
+  all: boolean,
+  newRoutineId: () => string,
+): Promise<void> {
+  const ev = await db.getFirstAsync<{ title: string; routine_id: string | null }>(
+    "SELECT title, routine_id FROM events WHERE id = ?",
+    [eventId],
+  );
+  if (!ev) return;
+  const ids = all
+    ? (await db.getAllAsync<{ id: string }>("SELECT id FROM events WHERE kind = 'routine' AND title = ?", [ev.title])).map((r) => r.id)
+    : [eventId];
+  const marks = ids.map(() => "?").join(", ");
+  await db.withTransactionAsync(async () => {
+    const old = ev.routine_id;
+    const same = await db.getFirstAsync<{ id: string }>(
+      "SELECT id FROM routines WHERE lower(trim(name)) = lower(trim(?)) ORDER BY id = ? DESC LIMIT 1",
+      [title, old],
+    );
+    let target = old;
+    if (same) target = same.id;
+    else if (old) {
+      const users = await db.getFirstAsync<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM events WHERE routine_id = ? AND id NOT IN (${marks})`,
+        [old, ...ids],
+      );
+      if ((users?.n ?? 0) === 0) {
+        await db.runAsync("UPDATE routines SET name = ? WHERE id = ?", [title, old]);
+      } else {
+        target = newRoutineId();
+        await db.runAsync(
+          `INSERT INTO routines (id, name, steps, position)
+           SELECT ?, ?, steps, (SELECT COALESCE(MAX(position), -1) + 1 FROM routines) FROM routines WHERE id = ?`,
+          [target, title, old],
+        );
+      }
+    }
+    await db.runAsync(`UPDATE events SET title = ?, routine_id = ? WHERE id IN (${marks})`, [title, target, ...ids]);
+  });
+}
+
 /** Renames a flexible item (all its sessions, every week). */
 export async function renameItem(db: Db, itemId: string, title: string): Promise<void> {
   await db.runAsync("UPDATE flexible_items SET title = ? WHERE id = ?", [title, itemId]);

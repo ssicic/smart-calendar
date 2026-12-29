@@ -584,6 +584,12 @@ export function ItemActionsSheet(props: Props) {
                     Renames every session of {row.title}, every week.
                   </Text>
                 )}
+                {row.kind === "routine" && (
+                  <Text style={styles.hint}>
+                    A new name gets its own checklist (a copy of this one), so changing its steps changes only it. The
+                    name of a routine you already have uses that routine's checklist.
+                  </Text>
+                )}
                 {sameName.length > 0 && (
                   <Chips
                     options={[

@@ -1,7 +1,7 @@
 // Runs the real SQL against Node's built-in SQLite, in memory. Same SQLite
 // engine as on the phone, so schema mistakes show up here first.
 import { createRequire } from "node:module";
-import { DEFAULT_SLEEP, planWeek, planningWindows } from "../engine";
+import { DAY, DEFAULT_SLEEP, planWeek, planningWindows } from "../engine";
 import { nextSlot, storedId } from "../ui/itemActions";
 import { weekStartOf } from "../ui/weekDate";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -32,6 +32,7 @@ import {
   updateRoutine,
   renameEvent,
   renameEventsNamed,
+  renameRoutineEvent,
   renameItem,
   loadCategories,
   setCategory,
@@ -238,6 +239,45 @@ describe("weekStore", () => {
     const after = await loadRoutines(db);
     expect(after.map((r) => r.name)).toEqual(["Mornings", "Gym bag"]);
     expect(after[0]?.steps).toEqual([{ id: "c", text: "Brush teeth" }]);
+  });
+
+  describe("renaming a routine block", () => {
+    const steps = [{ id: "a", text: "Water" }];
+    const routineOf = async (id: string) =>
+      (await db.getFirstAsync<{ routine_id: string | null }>("SELECT routine_id FROM events WHERE id = ?", [id]))?.routine_id;
+    beforeEach(async () => {
+      await insertRoutine(db, { id: "r1", name: "Morning", steps });
+      await insertEvents(db, "routine", [
+        { id: "mon", title: "Morning", start: 420, end: 465, routineId: "r1" },
+        { id: "tue", title: "Morning", start: DAY + 420, end: DAY + 465, routineId: "r1" },
+      ], null);
+    });
+
+    it("a new name gets its own routine with a copy of the steps", async () => {
+      await renameRoutineEvent(db, "mon", "Slow morning", false, () => "r2");
+      expect(await routineOf("mon")).toBe("r2");
+      expect(await routineOf("tue")).toBe("r1"); // the other one keeps the old checklist
+      const all = await loadRoutines(db);
+      expect(all.map((r) => [r.id, r.name])).toEqual([["r1", "Morning"], ["r2", "Slow morning"]]);
+      // Changing the copy's steps leaves the original alone.
+      await updateRoutine(db, { id: "r2", name: "Slow morning", steps: [{ id: "b", text: "Stretch" }] });
+      expect((await loadRoutines(db))[0]?.steps).toEqual(steps);
+    });
+
+    it("a name that's already a saved routine follows that routine", async () => {
+      await insertRoutine(db, { id: "r9", name: "Gym bag", steps: [{ id: "t", text: "Towel" }] });
+      await renameRoutineEvent(db, "mon", " gym BAG ", false, () => "unused");
+      expect(await routineOf("mon")).toBe("r9");
+      expect((await loadRoutines(db)).map((r) => r.id)).toEqual(["r1", "r9"]); // no copy made
+    });
+
+    it("renaming every block of a routine renames the routine itself", async () => {
+      await renameRoutineEvent(db, "mon", "Mornings", true, () => "unused");
+      expect([await routineOf("mon"), await routineOf("tue")]).toEqual(["r1", "r1"]);
+      expect((await loadRoutines(db)).map((r) => r.name)).toEqual(["Mornings"]);
+      const week = await loadWeek(db, "2026-11-02", "2026-11-09");
+      expect(week.week.routines?.map((r) => r.title)).toEqual(["Mornings", "Mornings"]);
+    });
   });
 
   it("deletes a routine; its blocks stay as fixed events without ticks", async () => {
